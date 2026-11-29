@@ -4,16 +4,20 @@ A premium, ad-free sliding-arrow puzzle game for Android. Tap an arrow head and 
 snakes off in the direction it points — body trailing behind the head — until it
 either escapes the board or runs into another arrow. Clear every arrow to win.
 
-No ads. No banners. No microtransactions. No score chasing — just three hearts and
-the puzzle.
+No ads. No banners. No microtransactions. Each board starts as a black-and-white
+picture that fades into the arrows. Hearts are optional, and a score rewards
+speed and combos.
+
+How the code fits together, how levels load, and how builds ship:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Stack
 
 - **Expo (React Native) + TypeScript** — single codebase, Android first
 - **React Native Skia** — GPU-accelerated vector rendering of arrow polylines
-- **Reanimated 3 + Gesture Handler** — UI-thread animation and gestures, so slides
+- **Reanimated 4 + Gesture Handler** — UI-thread animation and gestures, so slides
   and pinch-zoom never wait on JavaScript
-- **Supabase** — batched delivery of curated levels
+- **Supabase** — batched delivery of campaign and endless levels, high scores
 - **expo-sqlite** — local level cache that purges itself as you progress
 - **Zustand** — small, boring state store for progress
 
@@ -25,8 +29,9 @@ cp .env.example .env   # optional: only needed for curated levels
 npm run android
 ```
 
-Without Supabase credentials the game runs entirely offline on procedurally
-generated levels, so you can play immediately.
+The Supabase URL and public key are already in `app.json`, so `.env` is only
+needed for PX uploads. Without a connection the game still plays cached boards
+and generates endless boards on the phone.
 
 ### Scripts
 
@@ -34,7 +39,7 @@ generated levels, so you can play immediately.
 |---|---|
 | `npm run android` | Launch on a device or emulator |
 | `npm run typecheck` | TypeScript, no emit |
-| `npm run test:levels` | Generator, collision, and solvability checks |
+| `npm run test:levels` | Level loading, generator, collision and solvability checks (about 10 minutes) |
 | `npm run px` / `.\px.cmd` | Generate campaign levels locally and upload them to Supabase |
 | `npm run px:ui` / `.\px-ui.cmd` | Windows studio: generate, play, and sync levels |
 | `npm run build:apk` | EAS cloud build: Android APK you can sideload or share |
@@ -109,7 +114,7 @@ decided by casting a single ray from the head against the live occupancy of the
 other arrows (`src/game/engine/Collision.ts`).
 
 If the ray reaches the edge, the arrow escapes. If anything is in the way it
-recoils and costs a heart.
+recoils and turns red; with hearts switched on, it also costs a heart.
 
 Rendering follows the same idea. Each arrow owns one continuous path — its body,
 extended straight past the board edge — and the visible arrow is a fixed-length
@@ -120,12 +125,13 @@ so Skia handles it on the GPU without rebuilding geometry each frame.
 
 | Tier | IDs | Source |
 |---|---|---|
-| Bundled | `1`–`4` | Shipped in the binary, playable offline from a cold install |
-| Curated | `5`–`9999` | Downloaded from Supabase in batches of 25 |
-| Endless | `S1`, `S2`, … | Generated on device, works fully offline |
+| Campaign | `1`–`9999` | Authored in PX, downloaded from Supabase in batches of 25 |
+| Endless | `S1`, `S2`, … | A PX upload if one exists, else generated on the phone |
 
-Endless boards start at 38×38 with at least 130 arrows and grow with
-progression, reaching roughly 450 arrows on a 62×62 board deep into the tier.
+No levels are bundled in the app. Endless boards start at 38×38 (S1 has 81
+arrows) and every arrow is at least 5 cells long. The generator's rules are in
+`.cursor/rules/slevel-generator-baseline.mdc`; the description below predates
+them in places.
 
 Arrow lengths are drawn from three bands — stubby, mid-length, and ordinary
 pieces of up to fourteen cells — rather than uniformly. On top of that, a handful of
@@ -199,6 +205,7 @@ which is what `isSolvable()` uses to verify levels.
 The primary player has limited patience for fiddly touch targets, and the design
 follows from that:
 
+- A hint button lights one arrow that can leave now and brings it into view
 - Arrow heads carry a tap buffer that never shrinks below a comfortable physical
   target, however far the board is zoomed out
 - A near miss falls back to the arrow body rather than doing nothing

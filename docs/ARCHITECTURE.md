@@ -1,164 +1,229 @@
-# Amaze Escape — Architecture
+# Tangled Arrows: architecture
 
-Status: tech stack, schema, and generator approved. Canvas, gestures, HUD, and
-the Supabase sync layer are implemented.
+Current as of 29 Nov 2026. When this file and the code disagree, the code wins;
+fix this file in the same change.
 
-## Stack
+## At a glance
 
-| Concern | Choice | Reason |
-|---|---|---|
-| App shell | Expo (React Native) + TypeScript | One codebase, Android first, iOS later |
-| Rendering | React Native Skia | GPU vector paths for multi-segment arrows |
-| Animation | Reanimated 3 | Runs on the UI thread; slides never wait on JS |
-| Gestures | Gesture Handler | Native-feel pinch, pan, tap |
-| Navigation | Expo Router | File-based routes: menu, board, stage picker |
-| Cloud levels | Supabase | Simple batched reads, good TS SDK |
-| Local cache | expo-sqlite | Indexed level storage with cheap purging |
-| State | Zustand | Small store, no boilerplate |
-
-Flutter/Flame was considered and rejected: it targets sprite game loops, while
-this is a grid puzzle that is mostly UI, layout, and tween animation.
-
-## Data model
-
-`src/levels/types.ts` is the source of truth.
-
-A level is a **board silhouette matrix** plus an **array of arrow polylines**. A
-flat matrix cannot describe a bendable multi-cell arrow, which is why arrows are
-modelled separately.
-
-### Cell semantics
-
-| Value | Name | Behaviour |
-|---|---|---|
-| `0` | `CELL_FLOOR` | Arrows may rest here |
-| `1` | `CELL_OUTSIDE` | Outside the silhouette; arrows pass through on their way off the board |
-| `2` | `CELL_BLOCKER` | Stops a slide like another arrow |
-
-`CELL_OUTSIDE` being pass-through is what lets a board have a shape (the key
-outline in the reference art) without turning the outline into a cage.
-
-### Arrows
-
-```ts
-interface ArrowDefinition {
-  id: string;
-  cells: GridCell[];   // tail → head, 4-adjacent, 90° turns allowed
-  direction: Direction; // slide vector; head is cells[cells.length - 1]
-}
-```
-
-## Collision
-
-Arrows move like a snake: the head advances along its direction and each
-following segment steps into the cell the segment ahead just left. A bent arrow
-therefore threads around its own corner rather than sweeping sideways.
-
-Because the body only ever enters cells the arrow already occupied, it cannot
-collide with anything. `src/game/engine/Collision.ts::resolveSlide` casts a
-single ray from the head against:
-
-1. `CELL_BLOCKER` cells in the matrix
-2. The live `OccupancyIndex` of all *other* arrows still on the board
-
-`CELL_OUTSIDE` cells are pass-through — they carve the silhouette without walling
-arrows in. The result is either `escaped` (with the travel distance, which
-includes the body length so the tail clears too) or `blocked` (with the free
-distance before the recoil, and what blocked it).
-
-An escaping arrow is removed from board state only when its animation finishes,
-so it remains a valid obstacle for anything tapped mid-flight.
-
-## Procedural generation
-
-`src/procedural/SLevelGenerator.ts` — reverse-solvable construction.
-
-1. Build the board silhouette (bordered rectangle, or a caller-supplied shape).
-2. Pick a random free cell whose forward ray reaches off-board without crossing an
-   existing arrow.
-3. Grow a polyline backwards from that head. Steps are limited to "away from the
-   head" and perpendicular, so a body cell can never sit in its own escape ray.
-4. Commit it. It now blocks future placements, which is what creates interlock.
-5. Repeat until the target density and the minimum arrow count are both met, or
-   until no head anywhere still has a clear ray.
-
-Candidate heads are tried deepest-lane-first, which is what keeps the finished
-board from opening with dozens of ready moves — see the README for why.
-
-Because each arrow was escapable at the moment it was placed, removing them in
-reverse placement order always solves the puzzle. That order is stored in
-`metadata.solutionOrder` and is verified by the test suite.
-
-Removing an arrow only ever frees space, so escapability is monotone: an arrow
-that can escape now can still escape later. Greedy solving is therefore complete,
-which `WinCondition.isSolvable` relies on.
-
-### Tuning
-
-| Parameter | Value |
+| | |
 |---|---|
-| Interior board size | 36×36 → 60×60, grows with level index |
-| Target density | 78% at placement, packed to ~95% |
-| Cheap rim stubs | at most a handful, so the edge is not free clicks |
-| Minimum arrows | 130 |
-| Max arrow length | 14 cells ordinary, 14–40 for serpents, sweep-fill on the rim |
-| Arrows free on the opening move | 10–20% of the board |
+| App | Expo SDK 57, React Native 0.86, TypeScript, Expo Router |
+| Rendering | React Native Skia (arrows, grid, picture intro), Reanimated (camera, slides) |
+| State | Zustand stores persisted to AsyncStorage |
+| Levels | Supabase `levels` table, cached on the phone in SQLite (expo-sqlite) |
+| Scores | Supabase `level_high_scores` |
+| Authoring | PX: a Windows CLI and Electron studio in `tools/px` and `tools/px-ui` |
+| Shipping | EAS Build (APK / AAB) and EAS Update (OTA), Expo account `jika0584` |
 
-## Rendering and camera
+Package `com.amazeescape.app`, Expo slug `amaze-escape`, EAS project
+`c9fbc851-f5aa-429d-8de9-f522033c2485`.
 
-- `ArrowPath.ts` gives each arrow one continuous **travel path**: the body through
-  its cell centres, extended straight past the board edge. The arrow drawn on
-  screen is a fixed-length window trimmed out of that path via Skia's `start` /
-  `end` props, and the slide animation is simply that window moving along it.
-  Nothing is re-tessellated per frame, and snaking around bends falls out for
-  free. The head is a static triangle placed by a transform sampled from the same
-  polyline, so tips stay crisp at any zoom.
-- `Camera.ts` fits the board to the viewport, clamps zoom to 0.7–9×, and clamps
-  panning so the board cannot be lost off-screen.
-- `GameCanvas.tsx` applies pan and zoom as a single Skia `Group` transform driven
-  by shared values, so camera changes never trigger a React re-render.
+## Screens
 
-Pan translation and pinch-focal correction are tracked as **separate** shared
-values that are summed at render time. This is what allows pinch and pan to run
-simultaneously without overwriting each other.
+| Route | File | What it does |
+|---|---|---|
+| `/` | `app/index.tsx` | Menu: Continue, Choose level, settings, catalog refresh (dev) |
+| `/game` | `app/game.tsx` | Loads the current board, then plays it |
+| `/stages` | `app/stages.tsx` | Stage picker: campaign grid, NEW ribbons, Endless, preview |
 
-## Accessibility
+`app/game.tsx` holds two components. `GameScreen` decides which level to load
+and shows `LevelLoadScreen` until the board has a layout. `Board` plays one
+level: HUD, canvas, ruler, hint, rotate, win and loss overlays, scoring.
 
-`HitTest.ts` gives arrow heads a tap buffer of
-`max(cellSize * 0.75, 24px / zoom)` in board units — as the board shrinks on
-screen, the buffer grows to compensate, so the physical target never drops below a
-comfortable size. A tap that misses every head falls back to the arrow bodies.
+## Level model
 
-Double-tap toggles between fitted and 2× magnified views for players who find
-pinch gestures awkward.
+`src/levels/types.ts` is the source of truth. A level is a grid matrix plus a
+list of arrow polylines.
 
-## Sync
+| Cell value | Meaning |
+|---|---|
+| `0` floor | Arrows rest here; the picture is drawn from these cells |
+| `1` outside | Outside the silhouette; arrows pass through on their way out |
+| `2` blocker | Stops a slide like another arrow |
+
+An arrow's `cells` run tail to head; the last cell is the tappable head and its
+`direction` is the way out.
+
+### Level ids and catalog keys
+
+`src/levels/catalogKeys.ts` maps ids to the integer `level_number` used in
+Supabase and SQLite.
+
+| Tier | Id | Key | Source |
+|---|---|---|---|
+| Campaign | `1` … `9999` | 1 … 9999 | Authored in PX, uploaded to Supabase |
+| Endless | `S1`, `S2`, … | -1, -2, … | PX upload if one exists, else generated on the phone |
+| Demo ending | `demo-ending` | none | Dev-only board for the win overlay |
+
+## Movement and rules
+
+- Tapping a head casts one ray from it (`src/game/engine/Collision.ts`). Clear
+  to the edge: the arrow escapes. Otherwise it recoils and stays red.
+- Arrows move like a snake: the body follows the head, so only the head ray
+  matters.
+- Hearts are off by default. With hearts on, a blocked tap costs one of three.
+- Removing an arrow only frees space, so greedy solving is complete;
+  `WinCondition.isSolvable` relies on that.
+- `escapableArrowIds` lists arrows that can leave now. It drives the hint
+  button and encouragement messages.
+
+## Loading a level
 
 ```
-LevelRepository.getNextLevel()
-  ├─ LocalCache.getLevel(n)            cached curated level
-  ├─ BatchDownloader.ensureBatch(n)    fetch 25 levels from Supabase
-  └─ generateSLevel(index)             offline fallback, always available
+GameScreen
+  └─ LevelRepository.getNextLevel()        src/sync/LevelRepository.ts (wiring)
+       └─ levelResolver.getNextLevel()     src/sync/levelResolver.ts (decisions, tested)
+            ├─ campaign board
+            │    cache → download batch → cache
+            │    → local board for a hole inside the known catalog
+            │    → offline: error with Retry and "Play Endless instead"
+            │    → not in the cloud: the campaign is finished, go to Endless
+            └─ endless board
+                 cache → PX upload (ensureEndlessBatch) → generate on phone → cache
 ```
 
-PX fills the Supabase `levels` table from a machine here. The app only reads it.
-Run `npm run px:ui` for the Windows studio (generate, play with mouse zoom, upload).
+- Downloads time out after 10 s and count as offline.
+- Storage and generator errors return an error, so the load screen offers Retry.
+- Being offline never marks the campaign finished.
+- Endless boards already on the phone are never replaced by a later PX upload,
+  so a run in progress keeps its layout.
+- After a board loads, the next one is prefetched: the next campaign batch, or
+  the next endless board (download, else generate).
+- `onLevelCompleted` purges finished campaign rows (keeping two behind) and
+  finished endless rows (keeping two behind).
+- `src/sync/__tests__/levelResolver.test.ts` covers these rules with fakes.
 
-- Batches are 25 levels; a refill triggers when fewer than 8 remain ahead.
-- `onLevelCompleted` purges cached levels behind the player (keeping a 2-level
-  replay window) and prefetches the next batch.
-- A missing or unreachable Supabase config is not an error: the app falls through
-  to the endless tier and stays fully playable offline.
+### Cache and sync
 
-## Campaign generator (PX)
+- Batches are 25 rows; a refill starts when fewer than 8 cached campaign boards
+  remain ahead (`BatchDownloader`).
+- `highestCachedLevel()` counts campaign rows only.
+- On launch, `useSilentLevelSync` refreshes the player's window and one batch
+  beyond it. The stage picker reads the whole catalog.
+- A replaced cloud payload for a board already cleared marks it NEW in the picker.
+- If the catalog grows while the player is in Endless, `campaignCatchUp` sends
+  them back to the new campaign boards after the current endless board.
 
-`tools/px` is a local CLI (`px.cmd` / `npm run px`) that authors the numbered
-campaign (levels 5–9999) into `tools/px/data/levels.db` and upserts the same
-rows into Supabase. The app never generates that tier on-device — it only
-downloads batches.
+## Playing a board
 
-## Not yet built
+### Camera (`src/components/GameCanvas.tsx`, `src/game/rendering/Camera.ts`)
 
-- Settings screen (colour themes, haptics toggle)
-- Hint button (`escapableArrowIds` already backs it)
-- Sound design
+- Zoom 1 fits the board with 24 px padding, but cells never drop below 8 px,
+  so large boards overflow the screen at zoom 1.
+- Pinch zooms in up to 9×, and out to the smaller of 0.22× and half the
+  whole-picture zoom, so the full picture always fits. Pan keeps at least 10%
+  of the board on screen.
+- Pan and pinch-focal offsets are separate shared values summed at render time,
+  so both gestures can run together.
+- There is no double-tap zoom: it delayed every tap.
+
+### Level intro
+
+At the start of a level (and after Restart, but not when resuming a run) the
+board's picture shows first: black floor cells on a white card. Over 3 seconds
+it fades out, the arrows and grid fade in, and the camera eases from the
+whole-picture zoom to zoom 1. Any touch skips it.
+
+The picture is drawn from the grid matrix, so it works for every board,
+including endless boards generated on the phone. The original image files stay
+in PX and are not uploaded.
+
+### Taps (`src/game/engine/HitTest.ts`)
+
+A tap picks the nearest escapable head within a padded zone, then a blocked
+head, then a body. Head padding, tail padding and tap-zone size have dev-only
+tuners in settings.
+
+### Helpers on the board
+
+- **Ruler**: guide lines along every arrow; a blocked arrow's lane turns red.
+- **Hint**: lights one arrow that can leave now in amber and brings it into
+  view, zooming in until cells are about 26 px. It stays lit until that arrow
+  leaves. Each hint costs 100 points.
+- **Rotate**: turns the board a quarter turn in JS (`RotatedStage`).
+
+### Score (`src/game/scoring/levelScore.ts`)
+
+| Line | Points |
+|---|---|
+| Time bonus | 30,000 under 3 min, falling to 5,000 |
+| Combos | 100 for a double, rising, then +80 per extra arrow |
+| Hearts (hearts on) | 500 per heart left, +220 for a perfect clear |
+| Misclicks (hearts off) | -50 each |
+| Hints | -100 each |
+
+Scores are posted to `level_high_scores` with the device id as the name.
+`tools/px/high_scores_hardening.sql` limits what can be posted; anyone with the
+public anon key can still post a plausible fake score.
+
+### Progress and resume
+
+- `progressStore`: campaign cursor, cleared count, endless index, NEW boards.
+- `runCache`: the board in progress (arrows left, lives, time, moves), so
+  quitting resumes the same board.
+- `settingsStore`: hearts, dark mode, progress tints, landscape, dev tuners.
+
+## Generators
+
+- `src/procedural/SLevelGenerator.ts` builds endless boards by reverse
+  construction, so every board is solvable. Its rules are in
+  `.cursor/rules/slevel-generator-baseline.mdc`: no arrow under 5 cells, at
+  most 2 arrows free on the first tap, about 93–96% fill. A full board is
+  impossible because the first arrow needs a lane out.
+- One endless board takes 2–6 s on a PC and runs on the JS thread; the load
+  screen shows "Building puzzle…" meanwhile.
+- `src/procedural/CuratedGenerator.ts` builds campaign boards in PX (sizes 39,
+  52, 64, 76, 91; 150 for single levels) and fills catalog holes on the phone.
+- `src/procedural/shapeFromImage.ts` turns a monochrome image (dark mark on
+  white) into a board silhouette.
+
+## PX (authoring)
+
+- `npm run px` / `px.cmd`: CLI. `npm run px:ui` / `px-ui.cmd`: Electron studio
+  to generate, play, edit arrows and upload.
+- Local catalog: `tools/px/data/` (SQLite and shape images), gitignored.
+- Shape folder: `Backgrounds/` in the project root, gitignored.
+- Uploads go to the same `levels` table: campaign as positive keys, endless as
+  negative keys. Upload needs `SUPABASE_SERVICE_ROLE_KEY` in `.env`.
+
+## Shipping
+
+| Profile | Output | Channel | Used for |
+|---|---|---|---|
+| `development` | APK with dev client | `development` | `npm run android` |
+| `preview` | APK | `preview` | Testers; `npm run build:apk` |
+| `production` | AAB | `production` | Play Store, internal track |
+
+- `runtimeVersion` follows the app `version` in `app.json`. A JS-only change
+  can go out as an OTA (`npm run update:preview` / `update:prod`) to builds
+  with the same version. Any native change (a new native package, a config
+  plugin, permissions) needs a version bump and a new build.
+- The app asks before applying an OTA (`useLaunchUpdate`); it never updates
+  silently.
+- Publish OTAs from a committed, clean tree.
+- The Android keystore lives in the Expo account, not in the repo.
+
+## Setting up another machine
+
+1. `npm install`
+2. Copy `.env` from `.env.example`. The app runs without it (the Supabase URL
+   and anon key are also in `app.json`). PX upload needs
+   `SUPABASE_SERVICE_ROLE_KEY`; copy it by hand and never commit it.
+3. Copy `tools/px/data/` and `Backgrounds/` if the PX catalog and shapes should
+   come along.
+4. `npx eas login` as `jika0584`.
+5. Check with `npm run typecheck` and `npm run test:levels` (about 10 minutes,
+   mostly the SLevelGenerator suite).
+
+## Supabase
+
+Schema: `tools/px/schema.sql`, then `tools/px/high_scores_hardening.sql`. The
+app only reads `levels` and inserts into `level_high_scores`; row-level security
+allows nothing else with the anon key.
+
+## Not built yet
+
+- Sound.
+- A Play Store release beyond the internal track (listing, privacy policy, data
+  safety form).
+- Server-side checks on posted scores.
