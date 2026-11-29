@@ -7,10 +7,15 @@ import Animated, {
   ZoomIn,
   runOnJS,
   useDerivedValue,
+  withTiming,
   useSharedValue,
 } from "react-native-reanimated";
 import { ArrowDefinition, CELL_FLOOR, LevelGrid } from "../levels/types";
-import { BoardLayout, buildGridDotsPath } from "../game/rendering/ArrowPath";
+import {
+  BoardLayout,
+  buildGridDotsPath,
+  cellCenter,
+} from "../game/rendering/ArrowPath";
 import {
   clampTranslation,
   clampZoom,
@@ -31,6 +36,10 @@ import { useSettingsStore } from "../store/settingsStore";
 import { ArrowAnimation, ArrowShape } from "./ArrowShape";
 import { useColors } from "../theme/theme";
 
+/** A hinted arrow is shown with cells at least this many pixels across. */
+const HINT_MIN_CELL_PX = 26;
+const HINT_CAMERA_MS = 450;
+
 interface GameCanvasProps {
   grid: LevelGrid;
   arrows: ArrowDefinition[];
@@ -42,6 +51,8 @@ interface GameCanvasProps {
   /** Idle colour for arrows still on the board (progress milestones). */
   arrowTint: string;
   rulerActive: boolean;
+  /** Arrow lit by the hint button; the camera brings it into view. */
+  hintedArrowId?: string | null;
   onArrowTap: (arrowId: string) => void;
   onArrowAnimationEnd: (arrowId: string) => void;
 }
@@ -56,6 +67,7 @@ export function GameCanvas({
   failedArrowIds,
   arrowTint,
   rulerActive,
+  hintedArrowId = null,
   onArrowTap,
   onArrowAnimationEnd,
 }: GameCanvasProps) {
@@ -171,6 +183,28 @@ export function GameCanvas({
     }, 900);
     return () => clearTimeout(timer);
   }, [tapMark]);
+
+  // Bring a hinted arrow's head to the middle of the screen, zooming in just
+  // enough that it can be read and tapped on a large board.
+  useEffect(() => {
+    if (!hintedArrowId) return;
+    const arrow = arrows.find((candidate) => candidate.id === hintedArrowId);
+    if (!arrow) return;
+    const head = cellCenter(arrow.cells[arrow.cells.length - 1], layout);
+    const nextZoom = clampZoom(
+      Math.max(zoom.value, Math.min(MAX_ZOOM, HINT_MIN_CELL_PX / layout.cellSize)),
+    );
+    const timing = { duration: HINT_CAMERA_MS };
+    const targetX = clampTranslation(-(head.x - originX) * nextZoom, nextZoom, width, boardWidth);
+    const targetY = clampTranslation(-(head.y - originY) * nextZoom, nextZoom, height, boardHeight);
+    focalX.value = 0;
+    focalY.value = 0;
+    zoom.value = withTiming(nextZoom, timing);
+    panX.value = withTiming(targetX, timing);
+    panY.value = withTiming(targetY, timing);
+    // Only a new hint moves the camera, not every board change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hintedArrowId]);
 
   const pinch = Gesture.Pinch()
     .onStart((event) => {
@@ -395,6 +429,7 @@ export function GameCanvas({
                 strokeWidth={strokeWidth}
                 animation={animations[arrow.id] ?? IDLE}
                 failed={failedArrowIds.has(arrow.id)}
+                hinted={arrow.id === hintedArrowId}
                 baseTint={arrowTint}
                 onAnimationComplete={onArrowAnimationEnd}
               />

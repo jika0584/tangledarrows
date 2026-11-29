@@ -11,6 +11,8 @@ export interface LevelScoreInput {
   lives: number;
   perfect: boolean;
   mistakeCount: number;
+  /** Hint button presses this run. */
+  hintCount?: number;
   /** Each combo streak of 2+ that was achieved this run. */
   comboPayouts: readonly number[];
 }
@@ -19,6 +21,9 @@ export interface LevelScoreResult {
   lines: ScoreLine[];
   total: number;
 }
+
+/** Points taken off per hint button press. */
+export const HINT_COST = 100;
 
 /** +100 at 2, +150 at 3, +220 at 4, +300 at 5, then +80 per step. */
 export function comboPoints(comboSize: number): number {
@@ -72,6 +77,11 @@ export function computeLevelScore(input: LevelScoreInput): LevelScoreResult {
       label: `Misclicks (${input.mistakeCount})`,
       points: -50 * input.mistakeCount,
     });
+  }
+
+  const hints = input.hintCount ?? 0;
+  if (hints > 0) {
+    lines.push({ label: `Hints (${hints})`, points: -HINT_COST * hints });
   }
 
   lines.push({ label: 'Time bonus', points: timeBonusPoints(input.elapsedMs) });

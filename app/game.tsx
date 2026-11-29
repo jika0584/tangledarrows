@@ -61,6 +61,8 @@ import {
 import { RotatedStage, StageSafeArea } from "../src/components/RotatedStage";
 import { RotateToggle } from "../src/components/RotateToggle";
 import { RulerToggle } from "../src/components/RulerToggle";
+import { HintButton } from "../src/components/HintButton";
+import { escapableArrowIds } from "../src/game/engine/WinCondition";
 import { SettingsMenu } from "../src/components/SettingsMenu";
 import { WinCelebration } from "../src/components/WinCelebration";
 import { SHOW_DEV_TOOLS } from "../src/dev/flags";
@@ -295,6 +297,8 @@ function Board({
     pickProgressMilestoneTints(),
   );
   const [rulerActive, setRulerActive] = useState(false);
+  const [hintedArrowId, setHintedArrowId] = useState<string | null>(null);
+  const [hintCount, setHintCount] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const toggleRuler = useCallback(() => setRulerActive((on) => !on), []);
   const landscapeMode = useSettingsStore((state) => state.landscapeMode);
@@ -410,6 +414,8 @@ function Board({
     setMilestoneTints(pickProgressMilestoneTints());
     restart();
     reset(0);
+    setHintedArrowId(null);
+    setHintCount(0);
     setResultElapsed(null);
     if (persistProgress) void clearRunCache();
   }, [restart, reset, persistProgress]);
@@ -444,9 +450,11 @@ function Board({
       lives: state.lives,
       perfect: !hadMistake,
       mistakeCount,
+      hintCount,
       comboPayouts,
     });
   }, [
+    hintCount,
     state.status,
     resultElapsed,
     heartsEnabled,
@@ -517,6 +525,25 @@ function Board({
     }
   }, [arrowsLeft, level.arrows.length, playing, showToast]);
 
+  // A hint stays lit until that arrow leaves the board.
+  useEffect(() => {
+    if (hintedArrowId && !state.arrows.some((arrow) => arrow.id === hintedArrowId)) {
+      setHintedArrowId(null);
+    }
+  }, [state.arrows, hintedArrowId]);
+
+  const handleHint = useCallback(() => {
+    if (!playing) return;
+    if (hintedArrowId) return; // Already showing one: no charge for pressing again.
+    const open = escapableArrowIds(state).filter(
+      (id) => animations[id]?.kind !== "escape",
+    );
+    if (open.length === 0) return;
+    const pick = open[Math.floor(Math.random() * open.length)];
+    setHintedArrowId(pick);
+    setHintCount((count) => count + 1);
+  }, [playing, hintedArrowId, state, animations]);
+
   const levelLabel =
     level.id === DEMO_ENDING_LEVEL_ID
       ? "Ending test"
@@ -542,11 +569,17 @@ function Board({
               failedArrowIds={failedArrowIds}
               arrowTint={arrowTint}
               rulerActive={rulerActive}
+              hintedArrowId={hintedArrowId}
               onArrowTap={tapArrow}
               onArrowAnimationEnd={onArrowAnimationEnd}
             />
           )}
           <RulerToggle active={rulerActive} onToggle={toggleRuler} />
+          <HintButton
+            active={hintedArrowId !== null}
+            disabled={!playing}
+            onPress={handleHint}
+          />
           <RotateToggle landscape={landscapeMode} onToggle={toggleLandscape} />
         </View>
 

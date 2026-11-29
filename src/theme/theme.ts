@@ -19,6 +19,8 @@ export const lightColors = {
   /** An arrow on its way off the board. */
   arrowEscaping: '#2FBF71',
   arrowBlocked: '#E4572E',
+  /** The arrow lit by the hint button. */
+  arrowHint: '#E8A317',
   heart: '#F0544F',
   heartEmpty: '#B9D6DE',
   textPrimary: '#123543',
@@ -46,6 +48,7 @@ export const darkColors: Palette = {
   arrowCrumb: '#B794F4',
   arrowEscaping: '#3DD68C',
   arrowBlocked: '#FF6B45',
+  arrowHint: '#FFC23D',
   heart: '#F0544F',
   heartEmpty: '#3A5560',
   textPrimary: '#E8F4F8',

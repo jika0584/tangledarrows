@@ -32,6 +32,8 @@ interface ArrowShapeProps {
   animation: ArrowAnimation;
   /** True after a blocked tap; the arrow stays red so the mistake is readable. */
   failed?: boolean;
+  /** True while the hint button has lit this arrow. */
+  hinted?: boolean;
   /** Idle arrow colour; shifts at 50% / 33% / 10% remaining. */
   baseTint?: string;
   strokeWidth: number;
@@ -44,6 +46,7 @@ function ArrowShapeComponent({
   grid,
   animation,
   failed = false,
+  hinted = false,
   baseTint,
   strokeWidth,
   onAnimationComplete,
@@ -134,7 +137,9 @@ function ArrowShapeComponent({
       ? colors.arrowEscaping
       : animation.kind === 'recoil' || failed
         ? colors.arrowBlocked
-        : idleTint;
+        : hinted
+          ? colors.arrowHint
+          : idleTint;
 
   return (
     <Group>
