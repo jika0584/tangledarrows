@@ -12,7 +12,10 @@ Never put secret values in this file. The GitHub repository is public.
 
 ## Verified on 24 Nov 2026
 
-**The uncommitted work is not on GitHub.** After `git fetch`, `master` and
+**Update 29 Nov 2026:** the work below was committed in `b2b9574` and merged
+to `master`. `Backgrounds/` is now in `.gitignore` and stays local.
+
+**The uncommitted work was not on GitHub.** After `git fetch`, `master` and
 `origin/master` were both `34bd0fd` and there was no other remote branch. A push
 sends commits only, and this work was never committed. Everything in section 4
 is still present on John's PC:
