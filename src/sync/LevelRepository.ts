@@ -1,3 +1,4 @@
+import { endlessCatalogKey } from '../levels/catalogKeys';
 import { Level, formatSLevelId } from '../levels/types';
 import { FIRST_CURATED_LEVEL, LAST_CURATED_LEVEL, generateCuratedLevel } from '../procedural/CuratedGenerator';
 import { generateSLevel } from '../procedural/SLevelGenerator';
@@ -6,65 +7,111 @@ import { BatchDownloader } from './BatchDownloader';
 import { LocalCache } from './LocalCache';
 import { isSupabaseConfigured } from './supabaseClient';
 
+export type LevelLoadStep =
+  | 'starting'
+  | 'connecting'
+  | 'checking-cache'
+  | 'downloading'
+  | 'generating'
+  | 'unpacking'
+  | 'drawing';
+
 export interface LevelRequest {
   /** Next curated level to serve, or null once the curated tier is exhausted. */
   curatedLevel: number | null;
   /** Position in the infinite procedural tier. */
   sLevelIndex: number;
+  onStep?: (step: LevelLoadStep) => void;
 }
 
 export interface ResolvedLevel {
-  level: Level;
+  level: Level | null;
   /** True when curated content ran out and the S-tier took over. */
   usedFallback: boolean;
+  error?: string;
 }
 
 /**
  * Single entry point the game screen uses to obtain a level.
  *
- * Order of resolution:
- *   1. Cached curated level, if present.
- *   2. Freshly downloaded curated batch.
- *   3. Locally generated campaign board only for a hole inside the known catalog.
- *   4. Procedural S-level once the numbered campaign has actually run out.
+ * Campaign boards come from the cloud catalog. Endless boards are generated
+ * on device, then stored locally so Continue does not rebuild them.
  */
 export const LevelRepository = {
   async getNextLevel(request: LevelRequest): Promise<ResolvedLevel> {
-    const { curatedLevel, sLevelIndex } = request;
+    const { curatedLevel, sLevelIndex, onStep } = request;
+    const step = (next: LevelLoadStep) => onStep?.(next);
+
+    step('starting');
 
     if (curatedLevel !== null && curatedLevel >= FIRST_CURATED_LEVEL && curatedLevel <= LAST_CURATED_LEVEL) {
-      const cached = await LocalCache.getLevel(curatedLevel);
-      if (cached) {
-        void this.prefetch(curatedLevel);
-        return { level: cached, usedFallback: false };
-      }
+      const campaign = await this.resolveCampaign(curatedLevel, step);
+      if (campaign) return { level: campaign, usedFallback: false };
+    }
 
-      const result = await BatchDownloader.ensureBatch(curatedLevel);
-      if (result.status !== 'offline') {
-        const downloaded = await LocalCache.getLevel(curatedLevel);
-        if (downloaded) return { level: downloaded, usedFallback: false };
-      }
+    return this.resolveEndless(sLevelIndex, curatedLevel !== null, step);
+  },
 
-      // Only invent a local campaign board for a hole inside the known catalog.
-      // Past the last uploaded number, Endless takes over — otherwise finishing
-      // 10 cloud levels would generate 11, 12, … forever.
-      const ceiling = await campaignCeiling();
-      if (ceiling !== null && curatedLevel <= ceiling) {
-        try {
-          return {
-            level: generateCuratedLevel(curatedLevel, { seedAttempts: 1 }),
-            usedFallback: false,
-          };
-        } catch {
-          // Fall through to the endless tier if generation itself fails.
-        }
+  async resolveCampaign(
+    curatedLevel: number,
+    step: (next: LevelLoadStep) => void,
+  ): Promise<Level | null> {
+    step('checking-cache');
+    const cached = await LocalCache.getLevel(curatedLevel);
+    if (cached) {
+      step('unpacking');
+      void this.prefetch(curatedLevel);
+      return cached;
+    }
+
+    step('connecting');
+    const result = await BatchDownloader.ensureBatch(curatedLevel);
+    if (result.status !== 'offline') {
+      step('downloading');
+      step('unpacking');
+      const downloaded = await LocalCache.getLevel(curatedLevel);
+      if (downloaded) return downloaded;
+    }
+
+    // Only invent a local campaign board for a hole inside the known catalog.
+    const ceiling = await campaignCeiling();
+    if (ceiling !== null && curatedLevel <= ceiling) {
+      try {
+        step('unpacking');
+        return generateCuratedLevel(curatedLevel, { seedAttempts: 1 });
+      } catch {
+        return null;
       }
     }
 
-    return {
-      level: generateSLevel(sLevelIndex),
-      usedFallback: true,
-    };
+    return null;
+  },
+
+  async resolveEndless(
+    sLevelIndex: number,
+    fromCampaign: boolean,
+    step: (next: LevelLoadStep) => void,
+  ): Promise<ResolvedLevel> {
+    const key = endlessCatalogKey(sLevelIndex);
+
+    step('checking-cache');
+    const cached = await LocalCache.getLevel(key);
+    if (cached) {
+      step('unpacking');
+      void this.prefetchEndless(sLevelIndex);
+      return { level: cached, usedFallback: fromCampaign };
+    }
+
+    // Yield so the loading screen can paint "Generating…" before this thread
+    // spends seconds inside the reverse-solver.
+    step('generating');
+    const generated = await new Promise<Level>((resolve) => {
+      setTimeout(() => resolve(generateSLevel(sLevelIndex)), 0);
+    });
+    step('unpacking');
+    await LocalCache.saveBatch(`endless-local-${sLevelIndex}`, [generated]);
+    void this.prefetchEndless(sLevelIndex);
+    return { level: generated, usedFallback: fromCampaign };
   },
 
   /**
@@ -72,7 +119,7 @@ export const LevelRepository = {
    * position, then tries one extra batch beyond whatever is already stored so
    * newly uploaded puzzles show up without a UI or a loading gate.
    */
-  async syncOnLaunch(curatedLevel: number | null): Promise<void> {
+  async syncOnLaunch(curatedLevel: number | null, _sLevelIndex = 1): Promise<void> {
     await this.syncCatalog(curatedLevel, { forceCurrentWindow: false });
   },
 
@@ -145,22 +192,41 @@ export const LevelRepository = {
     }
   },
 
-  /** Warms the next batch in the background; failures are non-fatal. */
+  /** Warms the next campaign batch in the background; failures are non-fatal. */
   async prefetch(currentLevel: number): Promise<void> {
     try {
       await BatchDownloader.ensureBatch(currentLevel + 1);
     } catch {
-      // Offline play continues from cache or the procedural tier.
+      // Offline play continues from cache.
+    }
+  },
+
+  async prefetchEndless(sLevelIndex: number): Promise<void> {
+    try {
+      const next = sLevelIndex + 1;
+      if (await LocalCache.hasLevel(endlessCatalogKey(next))) return;
+      const generated = await new Promise<Level>((resolve) => {
+        setTimeout(() => resolve(generateSLevel(next)), 0);
+      });
+      await LocalCache.saveBatch(`endless-local-${next}`, [generated]);
+    } catch {
+      // The next board still generates when the player reaches it.
     }
   },
 
   /** Called after a win to reclaim storage from finished levels. */
   async onLevelCompleted(levelId: string): Promise<void> {
-    if (levelId.startsWith('S')) return;
-    const levelNumber = parseInt(levelId, 10);
-    if (Number.isNaN(levelNumber)) return;
-
     try {
+      if (levelId.startsWith('S')) {
+        const index = parseInt(levelId.slice(1), 10);
+        if (Number.isNaN(index)) return;
+        await BatchDownloader.purgeCompletedEndless(index);
+        await this.prefetchEndless(index);
+        return;
+      }
+
+      const levelNumber = parseInt(levelId, 10);
+      if (Number.isNaN(levelNumber)) return;
       await BatchDownloader.purgeCompleted(levelNumber);
       await BatchDownloader.ensureBatch(levelNumber + 1);
     } catch {

@@ -52,3 +52,6 @@ tools/px-ui/dist-electron/
 
 # Supabase CLI local link state
 supabase/.temp/
+
+# Local shape images for PX (kept out of the public repo)
+Backgrounds/

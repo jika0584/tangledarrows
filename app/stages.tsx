@@ -89,7 +89,8 @@ export default function StagePickerScreen() {
           curatedLevel: levelNumber,
           sLevelIndex: 1,
         });
-        level = resolved.level.source === 'curated' ? resolved.level : null;
+        level =
+          resolved.level && resolved.level.source === 'curated' ? resolved.level : null;
       }
       if (!level) {
         try {

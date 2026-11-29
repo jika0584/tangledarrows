@@ -6,7 +6,6 @@ import React, {
   useState,
 } from "react";
 import {
-  ActivityIndicator,
   AppState,
   LayoutChangeEvent,
   StyleSheet,
@@ -14,9 +13,12 @@ import {
   View,
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { Level } from "../src/levels/types";
-import { LevelRepository } from "../src/sync/LevelRepository";
+import { LevelLoadScreen } from "../src/components/LevelLoadScreen";
+import {
+  LevelLoadStep,
+  LevelRepository,
+} from "../src/sync/LevelRepository";
 import {
   HighScoreBoard,
   HighScoreRepository,
@@ -90,6 +92,10 @@ export default function GameScreen() {
   const [runCache, setRunCache] = useState<RunCache | null | undefined>(
     undefined,
   );
+  const [loadStep, setLoadStep] = useState<LevelLoadStep>("starting");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [boardReady, setBoardReady] = useState(false);
 
   useEffect(() => {
     void hydrate();
@@ -121,11 +127,17 @@ export default function GameScreen() {
     }
     let cancelled = false;
     setLevel(null);
+    setBoardReady(false);
+    setLoadError(null);
+    setLoadStep("starting");
 
     void (async () => {
       const resolved = await LevelRepository.getNextLevel({
         curatedLevel: currentCuratedLevel,
         sLevelIndex: currentSLevelIndex,
+        onStep: (step) => {
+          if (!cancelled) setLoadStep(step);
+        },
       });
       if (cancelled) return;
 
@@ -134,9 +146,15 @@ export default function GameScreen() {
         // turn — returning without setLevel left an infinite loading screen
         // when the effect re-run raced with cancellation.
         await exhaustCuratedLevels();
-        if (!cancelled) setLevel(resolved.level);
+        if (cancelled) return;
+      }
+
+      if (!resolved.level) {
+        setLoadError(resolved.error ?? "This puzzle is not available yet.");
         return;
       }
+
+      setLoadStep("drawing");
       setLevel(resolved.level);
     })();
 
@@ -149,6 +167,7 @@ export default function GameScreen() {
     currentSLevelIndex,
     exhaustCuratedLevels,
     isDemo,
+    loadAttempt,
   ]);
 
   // Replaces rather than pops: the board can be reached from the menu or from
@@ -157,16 +176,15 @@ export default function GameScreen() {
 
   const colors = useColors();
 
-  if (!level || !hydrated || (!isDemo && runCache === undefined)) {
+  if (!hydrated || (!isDemo && runCache === undefined) || !level || loadError) {
     return (
-      <SafeAreaView
-        style={[styles.loading, { backgroundColor: colors.background }]}
-      >
-        <ActivityIndicator size="large" color={colors.arrow} />
-        <Text style={[styles.loadingLabel, { color: colors.textSecondary }]}>
-          Preparing your maze…
-        </Text>
-      </SafeAreaView>
+      <View style={styles.screen}>
+        <LevelLoadScreen
+          step={loadStep}
+          error={loadError}
+          onRetry={loadError ? () => setLoadAttempt((n) => n + 1) : undefined}
+        />
+      </View>
     );
   }
 
@@ -174,6 +192,7 @@ export default function GameScreen() {
     isResumable(runCache) && runCache.levelId === level.id ? runCache : null;
 
   return (
+    <View style={styles.screen}>
     <Board
       key={level.id}
       level={level}
@@ -181,6 +200,7 @@ export default function GameScreen() {
       persistProgress={!isDemo}
       viewport={viewport}
       onViewportChange={setViewport}
+      onDrawn={() => setBoardReady(true)}
       onHome={goToMenu}
       onChooseLevel={() => router.push("/stages")}
       onAdvance={async () => {
@@ -194,6 +214,8 @@ export default function GameScreen() {
         await completeLevel(level.id);
       }}
     />
+      {!boardReady ? <LevelLoadScreen step="drawing" overlay /> : null}
+    </View>
   );
 }
 
@@ -203,6 +225,7 @@ interface BoardProps {
   persistProgress: boolean;
   viewport: { width: number; height: number };
   onViewportChange: (size: { width: number; height: number }) => void;
+  onDrawn?: () => void;
   onAdvance: () => void;
   onHome: () => void;
   onChooseLevel: () => void;
@@ -214,6 +237,7 @@ function Board({
   persistProgress,
   viewport,
   onViewportChange,
+  onDrawn,
   onAdvance,
   onHome,
   onChooseLevel,
@@ -361,6 +385,10 @@ function Board({
     },
     [onViewportChange],
   );
+
+  useEffect(() => {
+    if (layout) onDrawn?.();
+  }, [layout, onDrawn]);
 
   const handleRestart = useCallback(() => {
     persistEnabled.current = persistProgress;
@@ -599,6 +627,9 @@ function Board({
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+  },
   canvasArea: {
     flex: 1,
     marginHorizontal: spacing.sm,
@@ -609,14 +640,5 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingHorizontal: spacing.md,
     paddingBottom: spacing.md,
-  },
-  loading: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing.md,
-  },
-  loadingLabel: {
-    ...typography.body,
   },
 });

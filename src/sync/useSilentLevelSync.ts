@@ -13,6 +13,7 @@ export function useSilentLevelSync(): void {
   const hydrate = useProgressStore((state) => state.hydrate);
   const hydrated = useProgressStore((state) => state.hydrated);
   const currentCuratedLevel = useProgressStore((state) => state.currentCuratedLevel);
+  const currentSLevelIndex = useProgressStore((state) => state.currentSLevelIndex);
   const hydrateStamp = useCatalogStamp((state) => state.hydrate);
   const started = useRef(false);
 
@@ -25,6 +26,6 @@ export function useSilentLevelSync(): void {
     if (!hydrated || started.current) return;
     if (!isSupabaseConfigured()) return;
     started.current = true;
-    void LevelRepository.syncOnLaunch(currentCuratedLevel);
-  }, [hydrated, currentCuratedLevel]);
+    void LevelRepository.syncOnLaunch(currentCuratedLevel, currentSLevelIndex);
+  }, [hydrated, currentCuratedLevel, currentSLevelIndex]);
 }

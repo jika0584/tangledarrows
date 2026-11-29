@@ -1,0 +1,77 @@
+---
+description: Baseline SLevelGenerator architecture (Aug 2026) — restore this when experiments regress fill or openings
+globs: src/procedural/SLevelGenerator.ts,src/procedural/__tests__/SLevelGenerator.test.ts
+alwaysApply: false
+---
+
+# SLevelGenerator baseline (keep / restore)
+
+**Snapshot:** working baseline after anti-fragmentation + fill recovery (Aug 2026).  
+When asked to **revert generation** or **restore baseline**, match this spec — do not reintroduce purple crumbs or sub-5-cell pieces.
+
+## Pipeline (`buildAttempt`)
+
+1. **Core pass** — reverse-build meandering snakes to `coreTarget`; macro blocks, round-robin clusters 1–5, spoon/quota/zone bans, bridge hunts. **Vein rule ON** (`enforceVein = true`).
+2. **`growTails`** + ray rebuild.
+3. **`packHoles`** — pink fillers to `packTarget`. **Vein OFF** for this pass only.
+4. **`fillEmptyRegions`** — pocket puzzles per leftover region. **Vein OFF**.
+5. **`fillWindingGaps`** — winding mop-up (≥5 cells) to `fillTarget`. Spoon/quota/vein OFF. Retry once if still &lt; `fillTarget - 0.02`.
+6. **`rescueDeadVoids`** — if still &lt; fillTarget−0.03, peel pink fillers touching unfillable ≥5 voids and re-pack (up to 2–3 rounds).
+7. **`popUntilSolvable`** then **`clampOpenings`** (prefer nesting onto live rays; never delete to fix openings).
+
+`fillVacancies` uses steps 3–7 only (no core).
+
+## Hard rules (do not regress)
+
+| Rule | Behavior |
+|------|----------|
+| **No crumbs** | No `fillCrumbs`, `tryPlaceCrumb`, `pinkPlugPass`, or `role: 'crumb'`. `maxCrumbShare: 0`. |
+| **Min piece length** | `FILLER_RELAX_MIN = 5`. Every arrow ≥ 5 cells. No 2–4 cell plugs. |
+| **Vein rule** | After `growSnake` in `tryPlaceSnake` / `tryPlacePocketSnake`: trial-commit cells, reject if any empty region is 1…4 cells. Only when `enforceVein && density ≥ 0.80`. Threshold = `FILLER_RELAX_MIN` (5). |
+| **End-game magnet** | In `scoredSteps`, if `boardDensity > 0.80`: multiply `MAGNET_PER_CELL` pull and `MULTI_RAY_CROSS` by **3**. |
+| **Opening moves** | ≤ 2 live arrows on first click. |
+| **Fill expectation** | ~90–95% floor covered, 0 crumbs, 0 arrows &lt; 5 cells. Tests: fill ≥ 84%. Leftovers should mostly be &lt;5 micro scraps. |
+
+## Key constants
+
+```
+FILLER_LONG_MIN=6  FILLER_LONG_MAX=12  FILLER_RELAX_MIN=5  FILLER_TAIL_CAP=14
+ENDGAME_DENSITY=0.8  ENDGAME_MAGNET_AMP=3
+POCKET_SNAKE_MAX=20  FIRST_ARROW_MIN=12  MIN_ARROWS=35
+Pink fillers: avoidSelfHug (no U-hooks / self-adjacent body); tails capped at FILLER_TAIL_CAP.
+```
+
+## Quality knobs (`qualityKnobs`)
+
+| tier | coreTarget | packTarget | fillTarget | packFailBudgetScale | extraPackPasses |
+|------|------------|------------|------------|---------------------|-----------------|
+| fast | 0.84 | 0.91 | 0.93 | 0.85 | false |
+| normal | 0.86 | 0.93 | 0.95 | 1.00 | true |
+| quality | 0.88 | 0.94 | 0.96 | 1.25 | true |
+
+Default export `generateSLevel` uses `quality: 'quality'`.
+
+## Pass-specific flags
+
+- **Core:** `enforceVein=true`, `spoonStrict=true`, `quotaActive=true`
+- **packHoles:** vein off; spoon/quota drop once density ≥ packTarget−0.06 or relaxed
+- **fillEmptyRegions / fillWindingGaps:** spoon, quota, and vein all **off** (do not force quota on)
+- **fillEmptyRegions:** pack each void in full (do not strip live-ray cells — that skipped holes after packTarget)
+- **fillWindingGaps:** free/hunt snakes, then pocket snakes; pocket growth falls back to simple corridor paths
+- **Retry:** if still &lt; fillTarget−0.02, run another winding pass
+
+## Restore checklist
+
+When reverting experiments, verify:
+
+1. Pipeline order matches above (especially `fillWindingGaps` after region fill).
+2. Crumb code stays deleted/disabled.
+3. Vein only in core (`enforceVein` false during pack/fill).
+4. `fillEmptyRegions` must not re-enable spoon/quota.
+5. Pack full leftover regions in fillEmptyRegions (no live-ray strip).
+6. `npx tsx src/procedural/__tests__/SLevelGenerator.test.ts` — all checks pass.
+7. Spot-check fill: S1/S40 ~91%+, few/no ≥5 leftovers, no `lt5` arrows.
+
+## Git pin (optional)
+
+These changes may be uncommitted. To pin in git: commit `SLevelGenerator.ts` + test thresholds, or tag e.g. `slevel-gen-baseline-2026-08`.

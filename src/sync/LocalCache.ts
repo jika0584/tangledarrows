@@ -1,4 +1,5 @@
 import * as SQLite from 'expo-sqlite';
+import { catalogKeyFromLevelId } from '../levels/catalogKeys';
 import { Level } from '../levels/types';
 import { parseLevel } from '../levels/parser';
 
@@ -50,7 +51,12 @@ export const LocalCache = {
     await db.withTransactionAsync(async () => {
       for (const level of levels) {
         const payload = JSON.stringify(level);
-        const levelNumber = parseInt(level.id, 10);
+        let levelNumber: number;
+        try {
+          levelNumber = catalogKeyFromLevelId(level.id);
+        } catch {
+          continue;
+        }
         const existing = await db.getFirstAsync<{ payload: string }>(
           'SELECT payload FROM levels WHERE id = ? LIMIT 1',
           level.id,
@@ -98,12 +104,23 @@ export const LocalCache = {
     return (row?.count ?? 0) > 0;
   },
 
-  /** Deletes every cached level below the player's current position. */
+  /** Deletes finished campaign boards. Endless rows (negative keys) stay put. */
   async purgeCompletedBelow(levelNumber: number): Promise<number> {
     const db = await getDb();
     const result = await db.runAsync(
-      'DELETE FROM levels WHERE level_number < ?',
+      'DELETE FROM levels WHERE level_number > 0 AND level_number < ?',
       levelNumber,
+    );
+    return result.changes ?? 0;
+  },
+
+  /** Drops endless boards the player has already left behind. */
+  async purgeCompletedEndless(sLevelIndex: number, keepBehind = 2): Promise<number> {
+    const db = await getDb();
+    const keepFrom = Math.max(1, sLevelIndex - keepBehind);
+    const result = await db.runAsync(
+      'DELETE FROM levels WHERE level_number < 0 AND level_number > ?',
+      -keepFrom,
     );
     return result.changes ?? 0;
   },
@@ -111,7 +128,7 @@ export const LocalCache = {
   async highestCachedLevel(): Promise<number | null> {
     const db = await getDb();
     const row = await db.getFirstAsync<{ maxLevel: number | null }>(
-      'SELECT MAX(level_number) as maxLevel FROM levels',
+      'SELECT MAX(level_number) as maxLevel FROM levels WHERE level_number > 0',
     );
     return row?.maxLevel ?? null;
   },
