@@ -1,10 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { Canvas, Circle, Group, Path, Skia } from "@shopify/react-native-skia";
+import {
+  Canvas,
+  Circle,
+  Group,
+  Path,
+  RoundedRect,
+  Skia,
+} from "@shopify/react-native-skia";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   FadeOut,
   ZoomIn,
+  Easing,
+  cancelAnimation,
   runOnJS,
   useDerivedValue,
   withTiming,
@@ -13,6 +22,7 @@ import Animated, {
 import { ArrowDefinition, CELL_FLOOR, LevelGrid } from "../levels/types";
 import {
   BoardLayout,
+  buildBoardShapePath,
   buildGridDotsPath,
   cellCenter,
 } from "../game/rendering/ArrowPath";
@@ -21,6 +31,8 @@ import {
   clampZoom,
   MAX_ZOOM,
   MIN_ZOOM,
+  minZoomFor,
+  wholeBoardZoom,
   ZOOM_DAMPING,
 } from "../game/rendering/Camera";
 import { buildRulerGuides } from "../game/rendering/RulerGuides";
@@ -38,7 +50,11 @@ import { useColors } from "../theme/theme";
 
 /** A hinted arrow is shown with cells at least this many pixels across. */
 const HINT_MIN_CELL_PX = 26;
+const PICTURE_PAPER = "#FFFFFF";
+const PICTURE_INK = "#111111";
 const HINT_CAMERA_MS = 450;
+/** Length of the picture-to-arrows intro at the start of a level. */
+const INTRO_MS = 3000;
 
 interface GameCanvasProps {
   grid: LevelGrid;
@@ -53,6 +69,11 @@ interface GameCanvasProps {
   rulerActive: boolean;
   /** Arrow lit by the hint button; the camera brings it into view. */
   hintedArrowId?: string | null;
+  /**
+   * Changes whenever the level intro should play: the board's black-and-white
+   * picture fades into the arrows while the camera zooms in. Null skips it.
+   */
+  introKey?: string | null;
   onArrowTap: (arrowId: string) => void;
   onArrowAnimationEnd: (arrowId: string) => void;
 }
@@ -68,6 +89,7 @@ export function GameCanvas({
   arrowTint,
   rulerActive,
   hintedArrowId = null,
+  introKey = null,
   onArrowTap,
   onArrowAnimationEnd,
 }: GameCanvasProps) {
@@ -82,6 +104,8 @@ export function GameCanvas({
   );
   const zoom = useSharedValue(1);
   const savedZoom = useSharedValue(1);
+  /** 0 = only the picture shows, 1 = only the arrows (normal play). */
+  const intro = useSharedValue(introKey ? 0 : 1);
 
   // Pan and pinch-focal corrections are tracked separately so the two gestures
   // can run at the same time without overwriting each other's translation.
@@ -120,6 +144,15 @@ export function GameCanvas({
   );
 
   const strokeWidth = Math.max(2, layout.cellSize * 0.17);
+
+  const wholeZoom = wholeBoardZoom(boardWidth, boardHeight, { width, height });
+  const minZoom = minZoomFor(wholeZoom);
+
+  const shapePath = useMemo(
+    () => buildBoardShapePath(grid.matrix, layout, CELL_FLOOR),
+    [grid.matrix, layout],
+  );
+  const pictureMargin = layout.cellSize * 1.5;
 
   const { guides, failed: failedGuides } = useMemo(
     () => buildRulerGuides(arrows, grid, layout, failedArrowIds),
@@ -184,6 +217,29 @@ export function GameCanvas({
     return () => clearTimeout(timer);
   }, [tapMark]);
 
+  // Level intro: start on the whole picture, then fade it out while the arrows
+  // fade in and the camera eases to the normal starting zoom.
+  useEffect(() => {
+    if (!introKey) return;
+    const startZoom = clampZoom(Math.min(wholeZoom, 0.85), minZoom);
+    cancelAnimation(zoom);
+    cancelAnimation(panX);
+    cancelAnimation(panY);
+    focalX.value = 0;
+    focalY.value = 0;
+    panX.value = 0;
+    panY.value = 0;
+    zoom.value = startZoom;
+    intro.value = 0;
+    const timing = { duration: INTRO_MS, easing: Easing.inOut(Easing.cubic) };
+    intro.value = withTiming(1, timing);
+    zoom.value = withTiming(1, timing);
+    // Only a new intro key restarts the intro.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [introKey]);
+
+  const pictureOpacity = useDerivedValue(() => 1 - intro.value);
+
   // Bring a hinted arrow's head to the middle of the screen, zooming in just
   // enough that it can be read and tapped on a large board.
   useEffect(() => {
@@ -193,6 +249,7 @@ export function GameCanvas({
     const head = cellCenter(arrow.cells[arrow.cells.length - 1], layout);
     const nextZoom = clampZoom(
       Math.max(zoom.value, Math.min(MAX_ZOOM, HINT_MIN_CELL_PX / layout.cellSize)),
+      minZoom,
     );
     const timing = { duration: HINT_CAMERA_MS };
     const targetX = clampTranslation(-(head.x - originX) * nextZoom, nextZoom, width, boardWidth);
@@ -206,8 +263,20 @@ export function GameCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hintedArrowId]);
 
+  /** Any touch during the intro finishes it at once rather than fighting it. */
+  const finishIntro = (snapZoom = false) => {
+    'worklet';
+    if (intro.value >= 1) return false;
+    cancelAnimation(intro);
+    cancelAnimation(zoom);
+    intro.value = 1;
+    if (snapZoom) zoom.value = withTiming(1, { duration: 200 });
+    return true;
+  };
+
   const pinch = Gesture.Pinch()
     .onStart((event) => {
+      finishIntro();
       savedZoom.value = zoom.value;
       // Everything below is measured against the state at gesture start. Using
       // live values instead would feed each frame's correction back into the
@@ -222,6 +291,7 @@ export function GameCanvas({
     .onUpdate((event) => {
       const next = clampZoom(
         savedZoom.value * Math.pow(event.scale, ZOOM_DAMPING),
+        minZoom,
       );
       const ratio = next / savedZoom.value;
 
@@ -263,6 +333,7 @@ export function GameCanvas({
     .minDistance(PAN_ACTIVATION_DISTANCE)
     .averageTouches(true)
     .onStart((event) => {
+      finishIntro();
       savedPanX.value = panX.value;
       savedPanY.value = panY.value;
       panStartX.value = event.x;
@@ -308,6 +379,8 @@ export function GameCanvas({
     // Kept below the pan activation distance so a drag can never also be a tap.
     .maxDistance(PAN_ACTIVATION_DISTANCE - 2)
     .onEnd((event) => {
+      // The first touch during the intro only skips it.
+      if (finishIntro(true)) return;
       const tx = clampTranslation(
         panX.value + focalX.value,
         zoom.value,
@@ -386,6 +459,20 @@ export function GameCanvas({
       >
         <Canvas style={StyleSheet.absoluteFill}>
           <Group transform={transform} origin={origin}>
+            {/* The board's own picture: black silhouette on white, as drawn in
+                PX. Visible during the intro only. */}
+            <Group opacity={pictureOpacity}>
+              <RoundedRect
+                x={layout.originX - pictureMargin}
+                y={layout.originY - pictureMargin}
+                width={boardWidth + pictureMargin * 2}
+                height={boardHeight + pictureMargin * 2}
+                r={pictureMargin}
+                color={PICTURE_PAPER}
+              />
+              <Path path={shapePath} style="fill" color={PICTURE_INK} />
+            </Group>
+            <Group opacity={intro}>
             <Path path={gridDots} style="fill" color={colors.gridDot} />
             {paddingMarks.map((mark) => (
               <Group key={mark.id}>
@@ -434,6 +521,7 @@ export function GameCanvas({
                 onAnimationComplete={onArrowAnimationEnd}
               />
             ))}
+            </Group>
           </Group>
         </Canvas>
         {devMode && tapMark ? (

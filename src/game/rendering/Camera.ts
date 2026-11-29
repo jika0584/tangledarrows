@@ -50,9 +50,32 @@ export function fitBoardToViewport(
   };
 }
 
-export function clampZoom(value: number): number {
+export function clampZoom(value: number, minZoom = MIN_ZOOM): number {
   'worklet';
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+  return Math.min(MAX_ZOOM, Math.max(minZoom, value));
+}
+
+/**
+ * Zoom at which the whole board fits inside the viewport with a small margin.
+ * Above 1 when the board is already smaller than the screen; below 1 on large
+ * boards, whose cells never shrink under 8 px at the default zoom.
+ */
+export function wholeBoardZoom(
+  boardWidth: number,
+  boardHeight: number,
+  viewport: Viewport,
+  margin = 0.92,
+): number {
+  if (boardWidth <= 0 || boardHeight <= 0) return 1;
+  return Math.min(viewport.width / boardWidth, viewport.height / boardHeight) * margin;
+}
+
+/**
+ * The furthest the player can pinch out: never less room than MIN_ZOOM gives,
+ * and always enough to see the whole picture with space around it.
+ */
+export function minZoomFor(wholeZoom: number): number {
+  return Math.min(MIN_ZOOM, wholeZoom * 0.5);
 }
 
 /**

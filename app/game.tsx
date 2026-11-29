@@ -299,6 +299,11 @@ function Board({
   const [rulerActive, setRulerActive] = useState(false);
   const [hintedArrowId, setHintedArrowId] = useState<string | null>(null);
   const [hintCount, setHintCount] = useState(0);
+  // Bumped on restart so the picture intro plays again.
+  const [introRun, setIntroRun] = useState(0);
+  // A resumed run skips the intro; a fresh start or a restart plays it.
+  const introKey =
+    restored && introRun === 0 ? null : `${level.id}:${introRun}`;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const toggleRuler = useCallback(() => setRulerActive((on) => !on), []);
   const landscapeMode = useSettingsStore((state) => state.landscapeMode);
@@ -416,6 +421,7 @@ function Board({
     reset(0);
     setHintedArrowId(null);
     setHintCount(0);
+    setIntroRun((run) => run + 1);
     setResultElapsed(null);
     if (persistProgress) void clearRunCache();
   }, [restart, reset, persistProgress]);
@@ -570,6 +576,7 @@ function Board({
               arrowTint={arrowTint}
               rulerActive={rulerActive}
               hintedArrowId={hintedArrowId}
+              introKey={introKey}
               onArrowTap={tapArrow}
               onArrowAnimationEnd={onArrowAnimationEnd}
             />
