@@ -1,4 +1,5 @@
 -- Curated campaign table. The mobile app reads this in batches of 25.
+-- Then run high_scores_hardening.sql to limit what the anon key can insert.
 -- Run once in the Supabase SQL editor. PX (this tool) writes rows; the
 -- app only needs the SELECT policy.
 
