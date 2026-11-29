@@ -43,8 +43,14 @@ export const LocalCache = {
   /**
    * Writes a batch. Returns how many rows were new or actually different so
    * callers can stamp an update date only when content changed.
+   * With `keepExisting`, rows already on the phone are left alone, so a board
+   * the player may have started is never swapped for a different layout.
    */
-  async saveBatch(batchId: string, levels: Level[]): Promise<BatchSaveResult> {
+  async saveBatch(
+    batchId: string,
+    levels: Level[],
+    options: { keepExisting?: boolean } = {},
+  ): Promise<BatchSaveResult> {
     const db = await getDb();
     let changed = 0;
     const regeneratedLevelNumbers: number[] = [];
@@ -62,6 +68,7 @@ export const LocalCache = {
           level.id,
         );
         if (existing?.payload === payload) continue;
+        if (existing && options.keepExisting) continue;
         if (existing && existing.payload !== payload && Number.isFinite(levelNumber)) {
           regeneratedLevelNumbers.push(levelNumber);
         }

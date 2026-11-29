@@ -150,7 +150,8 @@ export const BatchDownloader = {
     const numbers = (data as LevelRow[]).map((row) => row.level_number);
     const endKey = numbers[numbers.length - 1] ?? startKey;
     const batchId = `endless-${startKey}-${endKey}`;
-    const changed = await LocalCache.saveBatch(batchId, levels);
+    // Boards already generated on this phone win over PX uploads.
+    const changed = await LocalCache.saveBatch(batchId, levels, { keepExisting: true });
     if (changed.changed > 0) {
       await useCatalogStamp.getState().recordUpdate();
     }

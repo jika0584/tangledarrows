@@ -85,12 +85,8 @@ export default function StagePickerScreen() {
     try {
       let level = await LocalCache.getLevel(levelNumber);
       if (!level) {
-        const resolved = await LevelRepository.getNextLevel({
-          curatedLevel: levelNumber,
-          sLevelIndex: 1,
-        });
-        level =
-          resolved.level && resolved.level.source === 'curated' ? resolved.level : null;
+        const outcome = await LevelRepository.resolveCampaign(levelNumber);
+        level = outcome.kind === 'found' ? outcome.level : null;
       }
       if (!level) {
         try {

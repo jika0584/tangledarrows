@@ -18,9 +18,17 @@ interface LevelLoadScreenProps {
   overlay?: boolean;
   error?: string | null;
   onRetry?: () => void;
+  /** Optional second button under Retry, e.g. play Endless while offline. */
+  secondaryAction?: { label: string; onPress: () => void };
 }
 
-export function LevelLoadScreen({ step, overlay = false, error, onRetry }: LevelLoadScreenProps) {
+export function LevelLoadScreen({
+  step,
+  overlay = false,
+  error,
+  onRetry,
+  secondaryAction,
+}: LevelLoadScreenProps) {
   const colors = useColors();
   const title = error ? 'Could not load this puzzle' : 'Preparing your maze';
   const titleColor = overlay ? colors.onAccent : colors.textPrimary;
@@ -54,6 +62,19 @@ export function LevelLoadScreen({ step, overlay = false, error, onRetry }: Level
               ]}
             >
               <Text style={[styles.retryLabel, { color: colors.onAccent }]}>Retry</Text>
+            </Pressable>
+          ) : null}
+          {secondaryAction ? (
+            <Pressable
+              onPress={secondaryAction.onPress}
+              accessibilityRole="button"
+              accessibilityLabel={secondaryAction.label}
+              hitSlop={8}
+              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+            >
+              <Text style={[styles.secondaryLabel, { color: colors.accent }]}>
+                {secondaryAction.label}
+              </Text>
             </Pressable>
           ) : null}
         </>
@@ -103,6 +124,15 @@ const styles = StyleSheet.create({
   },
   retryLabel: {
     ...typography.heading,
+  },
+  secondary: {
+    minHeight: MIN_TOUCH_TARGET,
+    paddingHorizontal: spacing.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryLabel: {
+    ...typography.body,
   },
   pressed: {
     opacity: 0.7,

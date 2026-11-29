@@ -85,6 +85,7 @@ export default function GameScreen() {
     currentSLevelIndex,
     completeLevel,
     exhaustCuratedLevels,
+    selectEndlessLevel,
   } = useProgressStore();
 
   const [level, setLevel] = useState<Level | null>(null);
@@ -94,6 +95,7 @@ export default function GameScreen() {
   );
   const [loadStep, setLoadStep] = useState<LevelLoadStep>("starting");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadOffline, setLoadOffline] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [boardReady, setBoardReady] = useState(false);
 
@@ -129,6 +131,7 @@ export default function GameScreen() {
     setLevel(null);
     setBoardReady(false);
     setLoadError(null);
+    setLoadOffline(false);
     setLoadStep("starting");
 
     void (async () => {
@@ -150,6 +153,7 @@ export default function GameScreen() {
       }
 
       if (!resolved.level) {
+        setLoadOffline(Boolean(resolved.offline));
         setLoadError(resolved.error ?? "This puzzle is not available yet.");
         return;
       }
@@ -183,6 +187,15 @@ export default function GameScreen() {
           step={loadStep}
           error={loadError}
           onRetry={loadError ? () => setLoadAttempt((n) => n + 1) : undefined}
+          secondaryAction={
+            loadError && loadOffline
+              ? {
+                  // Campaign catch-up brings the player back once online.
+                  label: "Play Endless instead",
+                  onPress: () => void selectEndlessLevel(currentSLevelIndex),
+                }
+              : undefined
+          }
         />
       </View>
     );
