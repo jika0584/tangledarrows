@@ -41,6 +41,8 @@ export function SettingsMenu({
   const wide = stage.width > stage.height;
   const heartsEnabled = useSettingsStore((state) => state.heartsEnabled);
   const darkMode = useSettingsStore((state) => state.darkMode);
+  const soundEnabled = useSettingsStore((state) => state.soundEnabled);
+  const setSoundEnabled = useSettingsStore((state) => state.setSoundEnabled);
   const progressTintsEnabled = useSettingsStore(
     (state) => state.progressTintsEnabled,
   );
@@ -103,6 +105,19 @@ export function SettingsMenu({
                 trackColor={{ false: colors.heartEmpty, true: colors.accent }}
                 thumbColor={colors.onAccent}
                 accessibilityLabel="Activate hearts"
+              />
+            </View>
+
+            <View style={styles.row}>
+              <Text style={[styles.rowLabel, { color: colors.textPrimary }]}>
+                Sound effects
+              </Text>
+              <Switch
+                value={soundEnabled}
+                onValueChange={(value) => void setSoundEnabled(value)}
+                trackColor={{ false: colors.heartEmpty, true: colors.accent }}
+                thumbColor={colors.onAccent}
+                accessibilityLabel="Sound effects"
               />
             </View>
 

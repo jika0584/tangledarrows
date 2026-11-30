@@ -142,6 +142,14 @@ tuners in settings.
   leaves. Each hint costs 100 points.
 - **Rotate**: turns the board a quarter turn in JS (`RotatedStage`).
 
+### Sound (`src/game/sound.ts`)
+
+Short synthesised effects in `assets/sounds`, rebuilt with `npm run gen:sounds`:
+a plucked note per escape that climbs a pentatonic scale as a combo grows, a
+low knock for a blocked tap, a two-note ping for a hint and an arpeggio for a
+win. They respect the silent switch, mix with the player's music, and can be
+turned off in settings. Added in 1.1.0, so older builds cannot get them by OTA.
+
 ### Score (`src/game/scoring/levelScore.ts`)
 
 | Line | Points |
@@ -223,7 +231,6 @@ allows nothing else with the anon key.
 
 ## Not built yet
 
-- Sound.
 - A Play Store release beyond the internal track (listing, privacy policy, data
   safety form).
 - Server-side checks on posted scores.

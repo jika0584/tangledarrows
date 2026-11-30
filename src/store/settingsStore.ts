@@ -8,6 +8,8 @@ interface SettingsSnapshot {
   /** When false, blocked taps recoil but never cost a life. Off by default. */
   heartsEnabled: boolean;
   darkMode: boolean;
+  /** Sound effects for escapes, blocked taps, hints and wins. On by default. */
+  soundEnabled: boolean;
   /** Remaining-arrow tint milestones at 50% / 33% / 10%. On by default. */
   progressTintsEnabled: boolean;
   /** Board turned a quarter turn in JS, for wide maps. */
@@ -25,6 +27,7 @@ interface SettingsState extends SettingsSnapshot {
   hydrate: () => Promise<void>;
   setHeartsEnabled: (heartsEnabled: boolean) => Promise<void>;
   setDarkMode: (darkMode: boolean) => Promise<void>;
+  setSoundEnabled: (soundEnabled: boolean) => Promise<void>;
   setProgressTintsEnabled: (progressTintsEnabled: boolean) => Promise<void>;
   setLandscapeMode: (landscapeMode: boolean) => Promise<void>;
   setDevMode: (devMode: boolean) => Promise<void>;
@@ -37,6 +40,7 @@ interface SettingsState extends SettingsSnapshot {
 const INITIAL: SettingsSnapshot = {
   heartsEnabled: false,
   darkMode: false,
+  soundEnabled: true,
   progressTintsEnabled: true,
   landscapeMode: false,
   devMode: false,
@@ -58,6 +62,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         set({
           heartsEnabled: parsed.heartsEnabled === true,
           darkMode: parsed.darkMode === true,
+          soundEnabled: parsed.soundEnabled !== false,
           progressTintsEnabled: parsed.progressTintsEnabled !== false,
           landscapeMode: parsed.landscapeMode === true,
           devMode: parsed.devMode === true,
@@ -81,6 +86,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   setDarkMode: async (darkMode) => {
     set({ darkMode });
+    await persist(get());
+  },
+
+  setSoundEnabled: async (soundEnabled) => {
+    set({ soundEnabled });
     await persist(get());
   },
 
@@ -135,6 +145,7 @@ async function persist(state: SettingsSnapshot): Promise<void> {
       JSON.stringify({
         heartsEnabled: state.heartsEnabled,
         darkMode: state.darkMode,
+        soundEnabled: state.soundEnabled,
         progressTintsEnabled: state.progressTintsEnabled,
         landscapeMode: state.landscapeMode,
         devMode: state.devMode,

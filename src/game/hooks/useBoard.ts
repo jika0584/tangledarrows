@@ -36,13 +36,19 @@ export interface UseBoardResult {
 export function useBoard(
   level: Level,
   restored?: RunCache | null,
-  options?: { heartsEnabled?: boolean; onEscape?: (event: EscapeEvent) => void },
+  options?: {
+    heartsEnabled?: boolean;
+    onEscape?: (event: EscapeEvent) => void;
+    onBlocked?: (arrowId: string) => void;
+  },
 ): UseBoardResult {
   const heartsEnabled = options?.heartsEnabled ?? true;
   const heartsRef = useRef(heartsEnabled);
   heartsRef.current = heartsEnabled;
   const onEscapeRef = useRef(options?.onEscape);
   onEscapeRef.current = options?.onEscape;
+  const onBlockedRef = useRef(options?.onBlocked);
+  onBlockedRef.current = options?.onBlocked;
   const arrowTotalRef = useRef(level.arrows.length);
   arrowTotalRef.current = level.arrows.length;
 
@@ -142,6 +148,7 @@ export function useBoard(
     }
 
     clearCombo(true);
+    onBlockedRef.current?.(arrowId);
     setMistakeCount((count) => count + 1);
     setHadMistake(true);
     setFailedArrowIds((prev) => withId(prev, arrowId));

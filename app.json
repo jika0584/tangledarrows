@@ -3,7 +3,7 @@
     "name": "Tangled Arrows",
     "slug": "amaze-escape",
     "scheme": "amazeescape",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -50,6 +50,14 @@
           "backgroundColor": "#D6F0F7",
           "image": "./assets/splash-icon.png",
           "imageWidth": 200
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
         }
       ]
     ],
