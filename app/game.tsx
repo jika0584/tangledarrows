@@ -63,6 +63,7 @@ import { RotateToggle } from "../src/components/RotateToggle";
 import { RulerToggle } from "../src/components/RulerToggle";
 import { HintButton } from "../src/components/HintButton";
 import { escapableArrowIds } from "../src/game/engine/WinCondition";
+import { playSound } from "../src/game/sound";
 import { SettingsMenu } from "../src/components/SettingsMenu";
 import { WinCelebration } from "../src/components/WinCelebration";
 import { SHOW_DEV_TOOLS } from "../src/dev/flags";
@@ -274,11 +275,14 @@ function Board({
 
   const handleEscape = useCallback(
     (event: EscapeEvent) => {
+      playSound("escape", event.combo);
       const detail = describeEscape(event);
       if (detail) showToast(detail.emoji, detail.message);
     },
     [showToast],
   );
+
+  const handleBlocked = useCallback(() => playSound("blocked"), []);
 
   const {
     state,
@@ -292,7 +296,11 @@ function Board({
     onArrowAnimationEnd,
     restart,
     continueAnyway,
-  } = useBoard(level, restored, { heartsEnabled, onEscape: handleEscape });
+  } = useBoard(level, restored, {
+    heartsEnabled,
+    onEscape: handleEscape,
+    onBlocked: handleBlocked,
+  });
   const [milestoneTints, setMilestoneTints] = useState(() =>
     pickProgressMilestoneTints(),
   );
@@ -382,6 +390,10 @@ function Board({
       sub.remove();
     };
   }, [persistOrClear]);
+
+  useEffect(() => {
+    if (state.status === "won") playSound("win");
+  }, [state.status]);
 
   useEffect(() => {
     if (state.status === "playing") {
@@ -547,6 +559,7 @@ function Board({
     if (open.length === 0) return;
     const pick = open[Math.floor(Math.random() * open.length)];
     setHintedArrowId(pick);
+    playSound("hint");
     setHintCount((count) => count + 1);
   }, [playing, hintedArrowId, state, animations]);
 
